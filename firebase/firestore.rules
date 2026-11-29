@@ -1,0 +1,45 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid && request.auth.token.email_verified == true;
+    }
+    function count(value) {
+      return value is int && value >= 0 && value <= 80;
+    }
+    function validEvent(event, id) {
+      let fields = ['v', 'analysisId', 'at', 'mode', 'stage', 'status', 'durationMs',
+        'entities', 'identity', 'secret', 'financial', 'other', 'findings', 'code', 'error', 'tokens', 'expireAt'];
+      return event.keys().hasOnly(fields) && event.keys().hasAll(fields)
+        && event.v == 1 && event.mode == 'live'
+        && event.analysisId is string
+        && event.analysisId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+        && event.stage in ['extract', 'sanitize', 'validate', 'approval', 'cloud', 'verify', 'complete']
+        && id == event.analysisId + '.' + event.stage
+        && event.at is int && event.at >= request.time.toMillis() - 86400000 && event.at <= request.time.toMillis() + 600000
+        && event.durationMs is int && event.durationMs >= 0 && event.durationMs <= 3600000
+        && event.status in ['passed', 'blocked', 'failed', 'cancelled']
+        && (event.status == 'passed' ? event.error == null : event.error in [
+          'unsupported_source', 'source_too_large', 'pdf_no_text', 'local_unavailable', 'local_downloading',
+          'local_failed', 'invalid_local_output', 'privacy_blocked', 'consent_required', 'cloud_unavailable',
+          'auth_required', 'rate_limited', 'invalid_cloud_output', 'verification_failed', 'vault_unavailable', 'cancelled', 'timeout'
+        ])
+        && count(event.entities) && count(event.identity) && count(event.secret) && count(event.financial) && count(event.other)
+        && event.entities == event.identity + event.secret + event.financial + event.other
+        && (event.stage == 'sanitize' || event.entities == 0)
+        && event.findings is int && event.findings >= 0 && event.findings <= 8
+        && (event.stage == 'complete' || (event.findings == 0 && event.code == null))
+        && (event.code == null || (event.findings > 0 && event.code in [
+          'CHECK_AFTER_ACTION', 'CHECK_ABSENT', 'LOGIC_REVIEW', 'DEPENDENCY_REVIEW', 'MARGIN_REVIEW', 'TERMS_REVIEW', 'DISCLOSURE_REVIEW', 'SUMMARY'
+        ]))
+        && (event.tokens == null || (event.stage == 'cloud' && event.tokens is int && event.tokens >= 0 && event.tokens <= 100000))
+        && event.expireAt is timestamp
+        && event.expireAt.toMillis() - event.at in [86400000, 604800000, 1209600000, 2592000000];
+    }
+    match /users/{uid}/events/{id} {
+      allow get, list, delete: if owner(uid);
+      allow create: if owner(uid) && validEvent(request.resource.data, id);
+      allow update: if owner(uid) && validEvent(request.resource.data, id) && request.resource.data == resource.data;
+    }
+  }
+}
