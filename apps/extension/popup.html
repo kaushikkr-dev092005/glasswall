@@ -1,3 +1,31 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GlassWall</title></head>
-<body><div id="root"></div><script type="module" src="/src/popup.tsx"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GlassWall</title>
+  <link rel="preload" href="/src/fonts/instrument-serif-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/src/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/src/theme.css">
+</head>
+<body>
+  <main class="popup">
+    <div class="panel-brand">
+      <span class="mark"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 22c4-2 8-4.5 8-10V5l-8-3-8 3v7c0 5.5 4 8 8 10Z"/><path d="m9 12 2 2 4-4"/></svg></span>
+      <div><strong>GlassWall</strong><small>Private inference</small></div>
+    </div>
+    <section class="launcher-hero" aria-labelledby="launcher-title">
+      <svg class="signal-field" viewBox="0 0 400 210" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
+        <defs><pattern id="field-lines" width="36" height="140" patternUnits="userSpaceOnUse"><path d="M4 3v33m0 8v35m0 8v35M13 14v22m0 9v48M22 0v46m0 7v42m0 8v24M31 10v40m0 8v24m0 8v38"/></pattern></defs>
+        <rect width="400" height="140" fill="url(#field-lines)" stroke="none"/>
+      </svg>
+      <div class="orbit-icon" aria-hidden="true"><span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M12 22c4-2 8-4.5 8-10V5l-8-3-8 3v7c0 5.5 4 8 8 10Z"/><path d="m9 12 2 2 4-4"/></svg></span><svg class="orbit-dots" viewBox="0 0 82 82"><circle class="orbit-track" cx="41" cy="41" r="37"/></svg></div>
+      <h1 id="launcher-title">Analyze privately.</h1>
+      <p>Review what Gemini may receive before any cloud analysis.</p>
+      <button id="open-panel" class="primary" type="button" disabled>Open side panel <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
+    </section>
+    <aside id="launcher-error" class="state-banner" data-problem="true" role="alert" hidden></aside>
+  </main>
+  <script type="module" src="/src/popup.tsx"></script>
+</body>
+</html>

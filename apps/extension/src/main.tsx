@@ -1,25 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import {
-  Activity, Braces, Check, ChevronDown, CircleHelp, Cloud, Cpu, ExternalLink, FileText, FlaskConical, Globe2,
-  LockKeyhole, ScanLine, ShieldCheck, Trash2, X,
-} from 'lucide-react';
+import { Check, CircleHelp, Cloud, Cpu, ExternalLink, FileText, Globe2, ShieldCheck } from 'lucide-react';
 import { fixtureIds, fixtures, demoAdapters, type FixtureId } from '../../../demo-fixtures/scenarios';
 import { SpeculativeEdgeProxy, type Preview } from '../../../packages/inference/edge-proxy';
-import { availability, nativeInference, warmNative, type LocalAvailability, type LocalInference } from '../../../packages/inference/local';
+import { availability, nativeInference, warmNative, type LocalInference } from '../../../packages/inference/local';
 import { lines, makeSource } from '../../../packages/privacy/source';
 import { copyByCode } from '../../../packages/privacy/restore';
 import { GlassError, type ErrorCode, type Mode, type PipelineState, type RestoredFinding, type Source, type Task, type Telemetry } from '../../../packages/shared/protocol';
 import { BridgeClient, getBridgeOrigin } from './bridge-client';
 import { readPdf, readTab, type TabTarget } from './extract';
+import { CheckChips, ControlChips, HeroStatus, ModelStatusChip, PipelineCards, PrivacyPreview, StateBanner, TelemetryAccordion, TitleBar, VaultList } from './panel-ui';
+import { setupPreview, showHero, type HistoryItem, type ModelStatus } from './presentation';
 import './theme.css';
 
-const labels = [
-  { id: 'sanitize', name: 'Local sanitization', icon: Cpu },
-  { id: 'validate', name: 'Privacy firewall', icon: ShieldCheck },
-  { id: 'cloud', name: 'Cloud reasoning', icon: Cloud },
-  { id: 'verify', name: 'Local verification', icon: LockKeyhole },
-];
+const visualPreview = import.meta.env.DEV ? setupPreview(window.location.search) : undefined;
+const modelNotice = 'Chrome could not prepare Gemini Nano. Check built-in AI availability.';
 const taskNames: Record<Task, string> = { security: 'Security audit', finance: 'Financial review', review: 'Document review', summarize: 'Structural summary' };
 const sourceNames = { page: 'Current page', selection: 'Selection', github: 'GitHub diff', pdf: 'PDF upload', text: 'Pasted text' };
 const errorCopy: Record<ErrorCode, string> = {
@@ -77,8 +72,11 @@ function Panel() {
   const [bridgeStatus, setBridgeStatus] = useState({ connected: false, signedIn: false, configured: false });
   const [telemetry, setTelemetry] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
-  const [model, setModel] = useState<LocalAvailability | 'checking'>('checking');
+  const [model, setModel] = useState<ModelStatus>('checking');
   const [download, setDownload] = useState<number>();
+  const [stageStarted, setStageStarted] = useState(0);
+  const [graphPreview, setGraphPreview] = useState<string>();
+  const [history, setHistory] = useState<HistoryItem[]>([]);
   const proxy = useRef<SpeculativeEdgeProxy>(undefined);
   const bridge = useRef<BridgeClient>(undefined);
   const generation = useRef(0);
@@ -117,6 +115,7 @@ function Panel() {
   }
 
   useEffect(() => {
+    if (visualPreview) return;
     let previousSignIn = false;
     const client = new BridgeClient((status) => {
       if (previousSignIn && !status.signedIn) {
@@ -156,6 +155,7 @@ function Panel() {
     void prepare('live', 'selection', 'summarize', tabId);
   };
   useEffect(() => {
+    if (visualPreview) return;
     let key = '';
     let disposed = false;
     const take = (value: unknown) => {
@@ -185,6 +185,7 @@ function Panel() {
     proxy.current = undefined;
     removeAnnotations();
     setPreview(undefined);
+    setGraphPreview(undefined);
     setTarget(undefined);
     setSummary({});
     setResult([]);
@@ -194,6 +195,7 @@ function Panel() {
     setState({ phase: 'idle' });
     setNotice(clearInput ? 'Session vault erased and local inputs cleared.' : '');
     if (clearInput) {
+      setHistory([]);
       setText('');
       setFile(undefined);
       contextTab.current = undefined;
@@ -212,6 +214,8 @@ function Panel() {
       state: (next) => {
         if (generation.current !== current) return;
         setState(next);
+        setStageStarted(performance.now());
+        if (next.error) setGraphPreview(undefined);
         if (next.error === 'consent_required') {
           setPreview(undefined);
           setSummary({});
@@ -220,7 +224,13 @@ function Panel() {
       },
       preliminary: (message) => { if (generation.current === current) setPreliminary(message); },
       event: (event) => {
-        if (generation.current === current) setTimings((events) => [...events.filter((item) => item.stage !== event.stage), event]);
+        if (generation.current === current) {
+          setTimings((events) => [...events.filter((item) => item.stage !== event.stage), event]);
+          if (event.stage === 'complete' && event.status === 'passed') {
+            const { analysisId, at, durationMs, mode, findings } = event;
+            setHistory((runs) => [{ analysisId, at, durationMs, mode, findings, task: demo?.task ?? requestTask }, ...runs].slice(0, 20));
+          }
+        }
         if (consent.current) {
           queue.current = [...queue.current, event].slice(-120);
           setPendingCount(queue.current.length);
@@ -245,6 +255,7 @@ function Panel() {
       }, demo?.task ?? requestTask);
       if (generation.current === current) {
         setPreview(prepared);
+        setGraphPreview(prepared.json);
         setSummary(prepared.categories);
         setFinance(prepared.finance);
         setPreliminary(prepared.insight);
@@ -265,6 +276,7 @@ function Panel() {
     } catch (error) {
       if (generation.current === current && error instanceof GlassError) {
         setState({ phase: 'error', error: error.code });
+        setGraphPreview(undefined);
         setFinance(undefined);
       }
     }
@@ -284,12 +296,13 @@ function Panel() {
   }
 
   async function downloadModel() {
+    setNotice('');
     const controller = new AbortController();
     downloadController.current = controller;
     setModel('downloading');
     setDownload(0);
     try { await warmNative(controller.signal, setDownload); }
-    catch { setNotice('Chrome could not prepare Gemini Nano. Check built-in AI availability.'); }
+    catch { setNotice(modelNotice); }
     finally {
       setDownload(undefined);
       setModel(await availability());
@@ -297,93 +310,87 @@ function Panel() {
     }
   }
 
-  const busy = ['extract', 'sanitize', 'validate', 'cloud', 'verify'].includes(state.phase);
+  const viewState = visualPreview?.state ?? state;
+  const viewModel = visualPreview?.model ?? model;
+  const busy = ['extract', 'sanitize', 'validate', 'cloud', 'verify'].includes(viewState.phase);
   const demo = mode === 'demo';
   const ready = bridgeStatus.connected && bridgeStatus.signedIn && bridgeStatus.configured;
+  const modelFailed = notice === modelNotice;
+  const problem = viewState.error ? errorCopy[viewState.error] : modelFailed ? modelNotice : undefined;
+  const hero = showHero(viewState, mode, viewModel, timings, problem);
+  const disabled = Boolean(visualPreview || busy || preview || (!demo && ((kind === 'pdf' && !file) || (kind === 'text' && !text.trim()))));
+  const sourceLabel = demo ? fixtures[fixture].title : kind === 'text' && text.trim()
+    ? 'Pasted excerpt' : kind === 'pdf' && file ? file.name : sourceNames[kind];
+  const placeholders = timings.find(({ stage, status }) => stage === 'sanitize' && status === 'passed')?.entities ?? 0;
+  const restored = [...new Map(result.flatMap(({ sources }) => sources.map((source) => [source.id, source.text]))).values()].join('\n');
+  const original = demo ? fixtures[fixture].raw : kind === 'text' ? text : undefined;
+  const modelProblem = modelFailed || viewState.error?.startsWith('local_');
+  const analyze = () => {
+    setTab('analyze');
+    void prepare(mode, kind, task, contextTab.current);
+  };
 
   return <main className="shell">
-    <header className="panel-top">
-      <div className="panel-brand"><span className="mark"><ShieldCheck size={20} /></span><div><strong>GlassWall</strong><small>Private inference</small></div></div>
-      <button className="icon-button" title="Open telemetry dashboard" aria-label="Open telemetry dashboard" onClick={() => {
-        if (!bridge.current?.open(demo)) setNotice(demo ? 'Start the dashboard at http://127.0.0.1:4173 and allow the popup.' : 'Set VITE_BRIDGE_ORIGIN to your HTTPS dashboard and rebuild.');
-        else setNotice(demo ? 'Dashboard opened. Enable telemetry sharing to send demo events.' : 'Dashboard opened. Sign in there to connect cloud reasoning.');
-      }}><ExternalLink size={18} /></button>
-    </header>
-    <nav className="panel-tabs">
-      <button className={tab === 'analyze' ? 'selected' : ''} onClick={() => setTab('analyze')}><ScanLine size={16} /> Analyze</button>
-      <button className={tab === 'vault' ? 'selected' : ''} onClick={() => setTab('vault')}><LockKeyhole size={16} /> Privacy vault</button>
-    </nav>
-    {tab === 'analyze' ? <>
-      <section className="panel-card source-card">
-        <div className="split"><h1>Analyze privately</h1><FlaskConical className={demo ? 'accent' : 'muted'} size={19} /></div>
-        <div className="segmented" aria-label="Inference mode">
-          <button aria-pressed={!demo} disabled={busy} onClick={() => { if (demo) { reset(); bridge.current?.close(); setMode('live'); } }}>Live inference</button>
-          <button aria-pressed={demo} disabled={busy} onClick={() => { if (!demo) { reset(); bridge.current?.close(); setMode('demo'); } }}>Demo fixtures</button>
-        </div>
-        {demo ? <>
-          <label>Fictional scenario <select value={fixture} onChange={(event) => { reset(); setFixture(event.target.value as FixtureId); }} disabled={busy}>{fixtureIds.map((id) => <option key={id} value={id}>{fixtures[id].title}</option>)}</select></label>
-          <p className="hint">{fixtures[fixture].summary} The demo uses scripted model responses.</p>
-          <details><summary>View fictional source</summary><pre>{fixtures[fixture].raw}</pre></details>
-        </> : <>
-          <div className="paired">
-            <label>Source <select aria-label="Source" value={kind} disabled={busy} onChange={(event) => { reset(); contextTab.current = undefined; setKind(event.target.value as Source['kind']); }}>{Object.entries(sourceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
-            <label>Task <select aria-label="Task" value={task} disabled={busy} onChange={(event) => { reset(); setTask(event.target.value as Task); }}>{Object.entries(taskNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
-          </div>
-          {kind === 'text' && <textarea aria-label="Private text" value={text} disabled={busy} placeholder="Paste a private excerpt" maxLength={14001} onChange={(event) => { reset(); setText(event.target.value); }} />}
-          {kind === 'pdf' && <input aria-label="Upload local PDF" type="file" accept=".pdf,application/pdf" disabled={busy} onChange={(event) => { reset(); setFile(event.target.files?.[0]); }} />}
-          {kind === 'github' && <p className="hint">Open a GitHub pull request’s Files changed view. For large diffs, select a focused excerpt.</p>}
-          <div className="model"><Cpu size={15} /> <span>Gemini Nano · {download === undefined ? model : `downloading ${Math.round(download * 100)}%`}</span>
-            {model !== 'available' && model !== 'checking' && <button type="button" disabled={download !== undefined || busy} onClick={() => void downloadModel()}>Prepare model</button>}
-          </div>
-        </>}
-        <button className="primary" disabled={busy || Boolean(preview) || (!demo && ((kind === 'pdf' && !file) || (kind === 'text' && !text.trim())))} onClick={() => void prepare(mode, kind, task, contextTab.current)}>
-          <ScanLine size={17} /> {busy ? 'Analysis in progress' : 'Prepare private analysis'}
-        </button>
-      </section>
-      <section className="panel-card">
-        <div className="split"><h2><Activity size={17} /> Inference timeline</h2>{(busy || preview) && <button className="quiet" onClick={() => { proxy.current?.cancel(); setPreview(undefined); setFinance(undefined); setSummary({}); }}>Cancel <X size={15} /></button>}</div>
-        {demo && <p className="hint">Measured fixture run · scripted inference</p>}
-        <ol className="timeline">{labels.map(({ id, name, icon: Icon }) => {
-          const event = timings.find((record) => record.stage === id);
-          const status = event ? (event.status === 'passed' ? `${event.durationMs} ms` : event.status)
-            : state.phase === id ? 'Running' : state.phase === 'complete' && id === 'cloud' ? 'Skipped' : '—';
-          return <li key={id} data-state={state.phase === id ? 'active' : event?.status ?? 'idle'}><span><Icon size={15} /></span><b>{name}</b><small>{status}</small></li>;
-        })}</ol>
-        {preliminary && <p className="hint">{preliminary}</p>}
-        {state.error && <p className="error" role="alert">{errorCopy[state.error]}</p>}
-      </section>
-      {preview && <section className="panel-card approval" aria-label="Outbound preview">
-        <div className="split"><h2><ShieldCheck size={18} /> Review outbound graph</h2><span className="pill"><Check size={13} /> Validated</span></div>
-        <p className="hint">{preview.relationCount} typed source anchors. Review relationships as well as identifiers before approving.</p>
-        <pre aria-label="Approved payload preview">{JSON.stringify(JSON.parse(preview.json), null, 2)}</pre>
-        <details><summary>View exact serialized JSON</summary><pre>{preview.json}</pre></details>
-        {demo && <p className="hint">The graph goes to a scripted adapter inside the extension. Demo telemetry can be shared separately.</p>}
-        {!demo && !ready && <button className="secondary" onClick={() => {
-          if (!bridge.current?.open(false)) setNotice('A configured HTTPS dashboard is required for cloud reasoning.');
-        }}><ExternalLink size={15} /> {getBridgeOrigin(false) ? 'Connect hosted dashboard' : 'Dashboard setup required'}</button>}
-        <button className="primary" disabled={!demo && !ready} onClick={() => void approve(false)}><Cloud size={17} /> {demo ? 'Approve and run demo' : 'Approve and send graph'}</button>
-        {!demo && (preview.task === 'summarize' || preview.task === 'finance') && <button className="secondary" onClick={() => void approve(true)}><Cpu size={15} /> Finish on device</button>}
-        {!demo && preview.route === 'local-sufficient' && <p className="hint">The local route can complete this task without sending a graph.</p>}
-      </section>}
-      {finance && <section className="panel-card"><h2><FileText size={17} /> Local calculation</h2><p className="hint">{finance}</p></section>}
-      {result.length > 0 && <section className="panel-card findings">
-        <h2><Check size={18} /> {demo ? 'Verified demo findings' : 'Locally verified findings'}</h2>
-        <p className="hint">Advisory findings require human review.</p>
-        {result.map((finding, index) => <article className="finding" key={index}>
-          <div className="split"><span className={`pill ${finding.severity}`}>{finding.severity}</span><small>{finding.confidence} model confidence</small></div>
-          <h3>{finding.title}</h3><p>{finding.explanation}</p><p>{finding.action}</p>
-          {finding.sources.map((source) => <details key={source.id}><summary>{source.label} · {source.id}</summary><pre>{source.text}</pre></details>)}
-        </article>)}
-        {target && <button className="primary" onClick={() => void annotate()}><Globe2 size={17} /> Annotate analyzed tab</button>}
-      </section>}
-    </> : <section className="panel-card">
-      <h1>Privacy vault</h1>
-      <p className="hint">{preview || state.phase === 'cloud' || state.phase === 'verify' ? 'Session vault active · encrypted with AES-GCM.' : 'Session vault empty.'} The key is held in this panel’s memory.</p>
-      <dl className="categories">{Object.entries(summary).map(([category, count]) => <div className="split" key={category}><dt>{category.toLowerCase()}</dt><dd>{count}</dd></div>)}</dl>
-      <button className="secondary danger" onClick={() => reset(true)}><Trash2 size={17} /> Delete local session</button>
-    </section>}
-    <details className="panel-card settings">
-      <summary><Braces size={16} /> Telemetry & connection <ChevronDown size={16} /></summary>
+    <TitleBar tab={tab} onTab={setTab} mode={mode} busy={busy} preview={Boolean(visualPreview)} onMode={(next) => {
+      if (mode !== next) { reset(); bridge.current?.close(); setMode(next); }
+    }} onDashboard={() => {
+      if (!bridge.current?.open(demo)) setNotice(demo ? 'Start the loopback demo dashboard, then allow its popup.' : 'A configured HTTPS dashboard is required for cloud reasoning.');
+      else setNotice(demo ? 'Dashboard opened. Enable telemetry sharing to send demo events.' : 'Dashboard opened. Sign in there to connect cloud reasoning.');
+    }} />
+    <p className="sr-only" aria-live="polite" aria-atomic="true">{hero.headline}</p>
+    <div className="panel-stack" role="tabpanel" id="analyze-pane" aria-labelledby="tab-analyze" hidden={tab !== 'analyze'}>
+      {tab === 'analyze' && <>
+        <HeroStatus hero={hero} placeholders={placeholders} source={sourceLabel} demo={demo} busy={busy} started={stageStarted}
+          disabled={disabled} preview={Boolean(visualPreview)} onAnalyze={analyze} />
+        <ControlChips>
+          {demo ? <>
+            <label>Fictional scenario <select value={fixture} onChange={(event) => { reset(); setFixture(event.target.value as FixtureId); }} disabled={busy}>{fixtureIds.map((id) => <option key={id} value={id}>{fixtures[id].title}</option>)}</select></label>
+            <p className="hint">{fixtures[fixture].summary} The demo uses scripted model responses.</p>
+            <details><summary>View fictional source</summary><pre>{fixtures[fixture].raw}</pre></details>
+          </> : <>
+            <div className="paired">
+              <label>Source <select aria-label="Source" value={kind} disabled={busy} onChange={(event) => { reset(); contextTab.current = undefined; setKind(event.target.value as Source['kind']); }}>{Object.entries(sourceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+              <label>Task <select aria-label="Task" value={task} disabled={busy} onChange={(event) => { reset(); setTask(event.target.value as Task); }}>{Object.entries(taskNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+            </div>
+            {kind === 'text' && <textarea aria-label="Private text" value={text} disabled={busy} placeholder="Paste a private excerpt" maxLength={14001} onChange={(event) => { reset(); setText(event.target.value); }} />}
+            {kind === 'pdf' && <input aria-label="Upload local PDF" type="file" accept=".pdf,application/pdf" disabled={busy} onChange={(event) => { reset(); setFile(event.target.files?.[0]); }} />}
+            {kind === 'github' && <p className="hint">Open a GitHub pull request’s Files changed view. For large diffs, select a focused excerpt.</p>}
+            <ModelStatusChip model={viewModel} download={download} busy={busy || Boolean(visualPreview)} onPrepare={() => void downloadModel()} />
+          </>}
+        </ControlChips>
+        <PipelineCards state={viewState} events={timings} preliminary={preliminary} cancellable={!visualPreview && (busy || Boolean(preview))}
+          onCancel={() => { proxy.current?.cancel(); setPreview(undefined); setFinance(undefined); setSummary({}); }} />
+        <CheckChips key={state.analysisId ?? 'idle'} demo={demo} events={timings} />
+        <PrivacyPreview graph={graphPreview} original={original} restored={restored} />
+        {preview && <section className="panel-card approval" aria-label="Outbound preview">
+          <div className="split"><h2><ShieldCheck size={18} /> Review outbound graph</h2><span className="pill"><Check size={13} /> Validated</span></div>
+          <p className="hint">{preview.relationCount} typed source anchors. Review relationships as well as identifiers before approving.</p>
+          {demo && <p className="hint">The graph goes to a scripted adapter inside the extension. Demo telemetry can be shared separately.</p>}
+          {!demo && !ready && <button className="secondary" onClick={() => {
+            if (!bridge.current?.open(false)) setNotice('A configured HTTPS dashboard is required for cloud reasoning.');
+          }}><ExternalLink size={15} /> {getBridgeOrigin(false) ? 'Connect hosted dashboard' : 'Dashboard setup required'}</button>}
+          <button className="primary" disabled={!demo && !ready} onClick={() => void approve(false)}><Cloud size={17} /> {demo ? 'Approve and run demo' : 'Approve and send graph'}</button>
+          {!demo && (preview.task === 'summarize' || preview.task === 'finance') && <button className="secondary" onClick={() => void approve(true)}><Cpu size={15} /> Finish on device</button>}
+          {!demo && preview.route === 'local-sufficient' && <p className="hint">The local route can complete this task without sending a graph.</p>}
+        </section>}
+        {finance && <section className="panel-card"><h2><FileText size={17} /> Local calculation</h2><p className="hint">{finance}</p></section>}
+        {result.length > 0 && <section className="panel-card findings">
+          <h2><Check size={18} /> {demo ? 'Verified demo findings' : 'Locally verified findings'}</h2>
+          <p className="hint">Advisory findings require human review.</p>
+          {result.map((finding, index) => <article className="finding" key={index}>
+            <div className="split"><span className={`pill ${finding.severity}`}>{finding.severity}</span><small>{finding.confidence} model confidence</small></div>
+            <h3>{finding.title}</h3><p>{finding.explanation}</p><p>{finding.action}</p>
+            {finding.sources.map((source) => <details key={source.id}><summary>{source.label} · {source.id}</summary><pre>{source.text}</pre></details>)}
+          </article>)}
+          {target && <button className="primary" onClick={() => void annotate()}><Globe2 size={17} /> Annotate analyzed tab</button>}
+        </section>}
+      </>}
+    </div>
+    <div role="tabpanel" id="vault-pane" aria-labelledby="tab-vault" hidden={tab !== 'vault'}>
+      {tab === 'vault' && <VaultList history={history} taskNames={taskNames} summary={summary}
+        active={Boolean(preview || state.phase === 'cloud' || state.phase === 'verify')} onClear={() => reset(true)} />}
+    </div>
+    <TelemetryAccordion>
       <label className="checkbox"><input type="checkbox" checked={telemetry} onChange={(event) => {
         consent.current = event.target.checked;
         setTelemetry(event.target.checked);
@@ -392,8 +399,10 @@ function Panel() {
       <p className="hint">Shares stage timing, outcome, counts and finding codes. {pendingCount > 0 && `${pendingCount} events pending.`}</p>
       <p className="hint"><CircleHelp size={14} /> {demo ? (bridgeStatus.connected ? 'Loopback demo dashboard connected' : 'Loopback demo dashboard disconnected') : ready ? 'Hosted bridge connected' : 'Hosted bridge requires verified sign-in'}</p>
       {bridgeStatus.connected && <button className="secondary" onClick={() => bridge.current?.close()}>Disconnect dashboard</button>}
-    </details>
-    {notice && <p className="panel-notice" role="status">{notice}</p>}
+    </TelemetryAccordion>
+    <StateBanner problem={problem} notice={modelFailed ? '' : notice}
+      onRetry={problem && !visualPreview && (modelFailed || !disabled) ? (modelFailed ? () => void downloadModel() : analyze) : undefined}
+      onInstructions={modelProblem && !visualPreview ? () => void chrome.tabs.create({ url: 'https://developer.chrome.com/docs/ai/get-started' }) : undefined} />
   </main>;
 }
 
