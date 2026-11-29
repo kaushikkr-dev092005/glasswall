@@ -29,3 +29,13 @@ On November 28, 2026, the Firebase-adapter release build completed a real run on
 Local classification took 17.70 seconds. After approval, Gemini 3.5 Flash-Lite reasoned over the validated graph in 4.07 seconds. Local verification and restoration took 2.18 seconds. Firestore received seven stage events, and the recording shows the expanded trace and the restored evidence. The recorded network requests and Firestore documents contained none of the fictional organization's name or original amounts. The temporary test account and events were removed after recording.
 
 [Watch the recorded hybrid run](../artifacts/GlassWall-live-hybrid-run.mp4).
+
+## Chrome Gemma 4 preview run
+
+On November 29, 2026, the same extension completed a live run in an isolated Chrome 158.0.8127.89 profile using the experimental Gemma 4 for Built-in AI setting. The installed component was `gemma4_component` version `2026.11.3.1140`. Chrome recorded the `prompt_api_gemma4` route, and the Firebase AI Logic adapter required `ON_DEVICE` for both local passes. Chromium maps the Gemma 4 setting to its `model_version/v4` option. [Chromium flag definitions](https://github.com/chromium/chromium/blob/158.0.8127.89/chrome/browser/about_flags.cc)
+
+Local classification took 21.99 seconds, the single approved Gemini 3.5 Flash-Lite request took 3.89 seconds, and local verification and restoration took 5.99 seconds. Firestore received seven stage events. The fictional organization's name and original amounts were absent from the outbound payloads and Firestore metadata. The temporary account and telemetry were removed after capture.
+
+The contest rules specify Gemini Nano 4. Chrome identified the component used for this run as Gemma 4. This run's eligibility under that rule requires organizer confirmation. [Official rules](https://firebasehybridaihackathon.devpost.com/rules)
+
+[Watch the recorded Chrome Gemma 4 run](../artifacts/GlassWall-Chrome-Gemma4-run.mp4).
